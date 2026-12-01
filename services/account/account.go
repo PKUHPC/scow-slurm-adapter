@@ -115,10 +115,11 @@ func (s *ServerAccount) CreateAccount(ctx context.Context, in *pb.CreateAccountR
 		caller.Logger.Errorf("CreateAccount failed: %v", st.Err())
 		return nil, st.Err()
 	}
+	clusterName := caller.ConfigValue.MySQLConfig.ClusterName
 	// 获取系统中默认的Qos信息
 	defaultQos := caller.ConfigValue.Slurm.DefaultQOS
-	// 检查账户是否在slurm中
-	acctSqlConfig := "SELECT name FROM acct_table WHERE name = ? AND deleted = 0"
+	// 仅检查当前集群关联表是否已存在该账户根记录，避免全局 acct_table 跨集群冲突
+	acctSqlConfig := fmt.Sprintf("SELECT DISTINCT acct FROM %s_assoc_table WHERE acct = ? AND user = '' AND deleted = 0", clusterName)
 	err := caller.DB.QueryRow(acctSqlConfig, in.AccountName).Scan(&acctName)
 	if err != nil {
 		partitions, err := utils.GetPartitionInfo() // 获取系统中计算分区信息
@@ -169,7 +170,7 @@ func (s *ServerAccount) CreateAccount(ctx context.Context, in *pb.CreateAccountR
 			return nil, st.Err()
 		}
 		baseQos := strings.Join(qosList, ",")
-		createAccountCmd := fmt.Sprintf("sacctmgr -i create account name=%s", in.AccountName)
+		createAccountCmd := fmt.Sprintf("sacctmgr -i create account name='%s' cluster='%s'", in.AccountName, clusterName)
 		retcode := utils.ExecuteShellCommand(createAccountCmd)
 		if retcode != 0 {
 			errInfo := &errdetails.ErrorInfo{
@@ -181,8 +182,8 @@ func (s *ServerAccount) CreateAccount(ctx context.Context, in *pb.CreateAccountR
 			return nil, st.Err()
 		}
 		for _, p := range partitions {
-			createUserCmd := fmt.Sprintf("sacctmgr -i create user name=%s partition=%s account=%s", in.OwnerUserId, p, in.AccountName)
-			modifyUserCmd := fmt.Sprintf("sacctmgr -i modify user %s set qos=%s DefaultQOS=%s", in.OwnerUserId, baseQos, defaultQos)
+			createUserCmd := fmt.Sprintf("sacctmgr -i create user name='%s' cluster='%s' partition='%s' account='%s'", in.OwnerUserId, clusterName, p, in.AccountName)
+			modifyUserCmd := fmt.Sprintf("sacctmgr -i modify user where name='%s' cluster='%s' account='%s' partition='%s' set qos='%s' DefaultQOS='%s'", in.OwnerUserId, clusterName, in.AccountName, p, baseQos, defaultQos)
 			retcode01 := utils.ExecuteShellCommand(createUserCmd)
 			if retcode01 != 0 {
 				errInfo := &errdetails.ErrorInfo{
@@ -240,8 +241,8 @@ func (s *ServerAccount) BlockAccount(ctx context.Context, in *pb.BlockAccountReq
 	}
 
 	clusterName := caller.ConfigValue.MySQLConfig.ClusterName
-	// 检查账户是否在slurm中
-	acctSqlConfig := "SELECT name FROM acct_table WHERE name = ? AND deleted = 0"
+	// 检查账户是否存在于当前集群
+	acctSqlConfig := fmt.Sprintf("SELECT DISTINCT acct FROM %s_assoc_table WHERE acct = ? AND user = '' AND deleted = 0", clusterName)
 	err := caller.DB.QueryRow(acctSqlConfig, in.AccountName).Scan(&acctName)
 	if err != nil {
 		errInfo := &errdetails.ErrorInfo{
@@ -375,8 +376,9 @@ func (s *ServerAccount) UnblockAccount(ctx context.Context, in *pb.UnblockAccoun
 		caller.Logger.Errorf("UnblockAccount failed: %v", st.Err())
 		return nil, st.Err()
 	}
-	// 检查账户名是否在slurm中
-	acctSqlConfig := "SELECT name FROM acct_table WHERE name = ? AND deleted = 0"
+	clusterName := caller.ConfigValue.MySQLConfig.ClusterName
+	// 检查账户名是否存在于当前集群
+	acctSqlConfig := fmt.Sprintf("SELECT DISTINCT acct FROM %s_assoc_table WHERE acct = ? AND user = '' AND deleted = 0", clusterName)
 	err := caller.DB.QueryRow(acctSqlConfig, in.AccountName).Scan(&acctName)
 	if err != nil {
 		errInfo := &errdetails.ErrorInfo{
@@ -451,8 +453,8 @@ func (s *ServerAccount) GetAllAccountsWithUsers(ctx context.Context, in *pb.GetA
 	// 获取集群名
 	clusterName := caller.ConfigValue.MySQLConfig.ClusterName
 
-	// 获取系统中所有账户信息
-	acctSqlConfig := fmt.Sprintf("SELECT name FROM acct_table WHERE deleted = 0")
+	// 仅查询当前集群关联表中的账户根记录
+	acctSqlConfig := fmt.Sprintf("SELECT DISTINCT acct FROM %s_assoc_table WHERE user = '' AND deleted = 0", clusterName)
 	rows, err := caller.DB.Query(acctSqlConfig)
 	if err != nil {
 		errInfo := &errdetails.ErrorInfo{
@@ -598,8 +600,9 @@ func (s *ServerAccount) QueryAccountBlockStatus(ctx context.Context, in *pb.Quer
 		caller.Logger.Errorf("QueryAccountBlockStatus failed: %v", st.Err())
 		return nil, st.Err()
 	}
-	// 检查账户名是否在slurm中
-	acctSqlConfig := "SELECT name FROM acct_table WHERE name = ? AND deleted = 0"
+	clusterName := caller.ConfigValue.MySQLConfig.ClusterName
+	// 检查账户名是否存在于当前集群
+	acctSqlConfig := fmt.Sprintf("SELECT DISTINCT acct FROM %s_assoc_table WHERE acct = ? AND user = '' AND deleted = 0", clusterName)
 	err := caller.DB.QueryRow(acctSqlConfig, in.AccountName).Scan(&acctName)
 	if err != nil {
 		errInfo := &errdetails.ErrorInfo{
@@ -652,8 +655,9 @@ func (s *ServerAccount) DeleteAccount(ctx context.Context, in *pb.DeleteAccountR
 	var (
 		acctName string
 	)
-	// 检查账户名是否在slurm中
-	acctSqlConfig := "SELECT name FROM acct_table WHERE name = ? AND deleted = 0"
+	clusterName := caller.ConfigValue.MySQLConfig.ClusterName
+	// 检查账户名是否存在于当前集群
+	acctSqlConfig := fmt.Sprintf("SELECT DISTINCT acct FROM %s_assoc_table WHERE acct = ? AND user = '' AND deleted = 0", clusterName)
 	err := caller.DB.QueryRow(acctSqlConfig, in.AccountName).Scan(&acctName)
 	if err != nil {
 		errInfo := &errdetails.ErrorInfo{
@@ -680,7 +684,7 @@ func (s *ServerAccount) DeleteAccount(ctx context.Context, in *pb.DeleteAccountR
 	if len(runningJobInfo) == 0 {
 		// 可以删
 		// 具体的删除操作
-		deleteAccountCmd := fmt.Sprintf("sacctmgr -i delete account name=%s", in.AccountName)
+		deleteAccountCmd := fmt.Sprintf("sacctmgr -i delete account where name='%s' cluster='%s'", in.AccountName, clusterName)
 		_, err = utils.RunCommand(deleteAccountCmd)
 		if err != nil {
 			// 删除失败

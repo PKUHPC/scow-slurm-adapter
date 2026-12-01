@@ -416,8 +416,8 @@ func (s *ServerConfig) GetAvailablePartitions(ctx context.Context, in *pb.GetAva
 	// 获取集群名
 	clusterName := caller.ConfigValue.MySQLConfig.ClusterName
 
-	// 检查账户名是否在slurm中
-	acctSqlConfig := "SELECT name FROM acct_table WHERE name = ? AND deleted = 0"
+	// 检查账户名是否存在于当前集群
+	acctSqlConfig := fmt.Sprintf("SELECT DISTINCT acct FROM %s_assoc_table WHERE acct = ? AND user = '' AND deleted = 0", clusterName)
 	err := caller.DB.QueryRow(acctSqlConfig, in.AccountName).Scan(&acctName)
 	if err != nil {
 		errInfo := &errdetails.ErrorInfo{
